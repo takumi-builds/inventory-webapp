@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>備品・在庫管理</title>
+<style>
+  :root { --blue:#1f6feb; --bg:#f6f8fa; --line:#d0d7de; --warn:#fff1e5; --warnText:#b35900; --green:#1a7f37; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif; background:var(--bg); color:#1f2328; }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { margin:0; font-size:20px; }
+  nav button { background:none; color:#57606a; border:0; padding:8px 12px; font-size:14px; cursor:pointer; border-radius:6px; }
+  nav button.on { background:#eef5ff; color:var(--blue); font-weight:bold; }
+  main { max-width:1080px; margin:20px auto; padding:0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:16px; }
+  .stats { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .stat { flex:1; min-width:150px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .stat b { display:block; font-size:22px; margin-top:2px; }
+  .stat.warn b { color:var(--warnText); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; white-space:nowrap; }
+  th { background:var(--bg); }
+  td.num { text-align:right; }
+  tr.low td { background:var(--warn); }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:10px; background:var(--warnText); color:#fff; }
+  .in { color:var(--green); font-weight:bold; } .out { color:#cf222e; font-weight:bold; }
+  input, select { font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; }
+  form { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:10px; align-items:end; }
+  label { font-size:12px; color:#57606a; display:flex; flex-direction:column; gap:4px; }
+  button.main { background:var(--blue); color:#fff; border:0; border-radius:6px; padding:10px 16px; font-size:14px; cursor:pointer; }
+  button.sub { background:#fff; color:var(--blue); border:1px solid var(--blue); border-radius:6px; padding:8px 14px; cursor:pointer; }
+  .bar { display:flex; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+  .bar input { flex:1; min-width:200px; }
+  .scroll { overflow-x:auto; }
+  .msg { font-size:13px; margin-top:10px; min-height:1em; }
+  .hidden { display:none; }
+  h2 { font-size:15px; margin:0 0 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>備品・在庫管理</h1>
+  <nav>
+    <button data-tab="stock" class="on">在庫一覧</button>
+    <button data-tab="move">入出庫の登録</button>
+    <button data-tab="history">履歴</button>
+    <button data-tab="add">品目の追加</button>
+  </nav>
+</header>
+<main>
+  <section id="stock">
+    <div class="stats">
+      <div class="stat">登録品目<b id="sItems">0</b></div>
+      <div class="stat warn">発注が必要<b id="sLow">0</b></div>
+      <div class="stat">直近30日の出庫<b id="sOut">0件</b></div>
+    </div>
+    <div class="card">
+      <div class="bar">
+        <input id="q" placeholder="品番・品名・分類で検索">
+        <button class="sub" onclick="location.href='/api/export/items.csv'">CSVで出力</button>
+      </div>
+      <div class="scroll"><table id="items"></table></div>
+    </div>
+  </section>
+
+  <section id="move" class="hidden">
+    <div class="card">
+      <h2>入出庫の登録</h2>
+      <form id="moveForm">
+        <label>品目<select name="item_id" id="moveItem" required></select></label>
+        <label>区分<select name="kind"><option>出庫</option><option>入庫</option></select></label>
+        <label>数量<input name="qty" type="number" min="1" value="1" required></label>
+        <label>担当<input name="person" placeholder="例：山田"></label>
+        <label>メモ<input name="note" placeholder="例：会議室で使用"></label>
+        <button class="main">登録する</button>
+      </form>
+      <div class="msg" id="moveMsg"></div>
+    </div>
+  </section>
+
+  <section id="history" class="hidden">
+    <div class="card">
+      <div class="bar"><h2 style="flex:1;margin:0">入出庫の履歴</h2>
+        <button class="sub" onclick="location.href='/api/export/moves.csv'">CSVで出力</button></div>
+      <div class="scroll"><table id="moves"></table></div>
+    </div>
+  </section>
+
+  <section id="add" class="hidden">
+    <div class="card">
+      <h2>品目の追加</h2>
+      <form id="addForm">
+        <label>品番<input name="code" required placeholder="例：A-004"></label>
+        <label>品名<input name="name" required placeholder="例：付箋"></label>
+        <label>分類<input name="category" placeholder="例：事務用品"></label>
+        <label>単位<input name="unit" value="個"></label>
+        <label>発注点（この数以下で通知）<input name="min_stock" type="number" min="0" value="0"></label>
+        <button class="main">追加する</button>
+      </form>
+      <div class="msg" id="addMsg"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let all = [];
+
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main section").forEach((s) => s.classList.toggle("hidden", s.id !== b.dataset.tab));
+  if (b.dataset.tab === "history") loadMoves();
+});
+
+async function api(url, opt) {
+  const r = await fetch(url, opt);
+  const d = await r.json();
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "入力を確かめてください");
+  return d;
+}
+
+async function loadItems() {
+  const d = await api("/api/items");
+  all = d.items;
+  $("sItems").textContent = all.length;
+  $("sLow").textContent = d.low_count;
+  $("moveItem").innerHTML = all.map((i) => `<option value="${i.id}">${esc(i.code)} ${esc(i.name)}（在庫 ${i.stock}）</option>`).join("");
+  drawItems();
+  const m = await api("/api/moves");
+  const since = new Date(Date.now() - 30 * 864e5);
+  $("sOut").textContent = m.moves.filter((x) => x.kind === "出庫" && new Date(x.at.replace(" ", "T")) >= since).length + "件";
+}
+
+function drawItems() {
+  const q = $("q").value.trim().toLowerCase();
+  const rows = all.filter((i) => !q || (i.code + i.name + i.category).toLowerCase().includes(q));
+  $("items").innerHTML = "<tr><th>品番</th><th>品名</th><th>分類</th><th>在庫数</th><th>発注点</th><th></th></tr>" +
+    rows.map((i) => `<tr class="${i.low ? "low" : ""}"><td>${esc(i.code)}</td><td>${esc(i.name)}</td><td>${esc(i.category)}</td>
+      <td class="num">${i.stock} ${esc(i.unit)}</td><td class="num">${i.min_stock}</td>
+      <td>${i.low ? '<span class="badge">要発注</span>' : ""}</td></tr>`).join("");
+}
+$("q").oninput = drawItems;
+
+async function loadMoves() {
+  const d = await api("/api/moves");
+  $("moves").innerHTML = "<tr><th>日時</th><th>品番</th><th>品名</th><th>区分</th><th>数量</th><th>担当</th><th>メモ</th></tr>" +
+    d.moves.map((m) => `<tr><td>${esc(m.at)}</td><td>${esc(m.code)}</td><td>${esc(m.name)}</td>
+      <td class="${m.kind === "入庫" ? "in" : "out"}">${m.kind}</td><td class="num">${m.qty} ${esc(m.unit)}</td>
+      <td>${esc(m.person)}</td><td>${esc(m.note)}</td></tr>`).join("");
+}
+
+function formJson(f) {
+  const o = Object.fromEntries(new FormData(f));
+  for (const k of ["item_id", "qty", "min_stock"]) if (k in o) o[k] = Number(o[k]);
+  return JSON.stringify(o);
+}
+const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+
+$("moveForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const d = await post("/api/moves", formJson(e.target));
+    $("moveMsg").textContent = `登録しました。現在の在庫は ${d.stock} です。`;
+    e.target.qty.value = 1; e.target.note.value = "";
+    loadItems();
+  } catch (err) { $("moveMsg").textContent = err.message; }
+};
+$("addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await post("/api/items", formJson(e.target));
+    $("addMsg").textContent = "追加しました。在庫は入庫の登録で増やせます。";
+    e.target.reset(); loadItems();
+  } catch (err) { $("addMsg").textContent = err.message; }
+};
+loadItems();
+</script>
+</body>
+</html>
